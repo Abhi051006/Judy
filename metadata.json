@@ -1,0 +1,12 @@
+{
+  "name": "JUDY",
+  "description": "JUDY AI OS - Quantum Command Center Stark J.A.R.V.I.S.-style AI operating system featuring Tony Stark Avengers holographic 3D core, audio-reactive waveform ribbons, home command, devices surveillance, EV telemetry, automations, and Gemini 3.7 Flash intelligence.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

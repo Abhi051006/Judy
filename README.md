@@ -72,7 +72,7 @@ git commit -m "feat: initial commit for JUDY AI OS Quantum Command Center"
 
 ### 2. Push to GitHub / Remote Repository
 ```bash
-git remote add origin https://github.com/YOUR_USERNAME/judy-ai-os.git
+git remote add origin https://github.com/Abhi051006/Judy.git
 git push -u origin main
 ```
 

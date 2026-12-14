@@ -3,6 +3,8 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type, Schema } from "@google/genai";
 import dotenv from "dotenv";
+import { talkifyJudyOS } from "./server/talkifyJudyEngine.js";
+import { judyChatEngine } from "./server/chatEngine.js";
 
 dotenv.config();
 
@@ -254,188 +256,126 @@ Provide:
     }
   });
 
-  // POST /api/judy/command - Main AI OS Command Engine
+  // GET /api/talkify/status - Inspect active Talkify skills, topics, and metrics
+  app.get("/api/talkify/status", (_req, res) => {
+    try {
+      const status = talkifyJudyOS.getStatus();
+      res.json(status);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "Failed to fetch Talkify status" });
+    }
+  });
+
+  // POST /api/talkify/train - Dynamically train custom topic and sample text
+  app.post("/api/talkify/train", (req, res) => {
+    const { topic, text } = req.body;
+    if (!topic || !text) {
+      return res.status(400).json({ error: "Missing topic or text parameter" });
+    }
+
+    talkifyJudyOS.trainCustomDocument(topic, text, (err: any) => {
+      if (err) {
+        return res.status(500).json({ error: err.message || "Training failed" });
+      }
+      res.json({
+        success: true,
+        message: `Trained topic "${topic}" with input "${text}"`,
+        status: talkifyJudyOS.getStatus(),
+      });
+    });
+  });
+
+  // POST /api/talkify/reset-context - Clear multi-turn conversation context
+  app.post("/api/talkify/reset-context", (req, res) => {
+    const { contextId } = req.body;
+    talkifyJudyOS.resetContext(contextId);
+    res.json({ success: true, message: `Context ${contextId || "all"} cleared` });
+  });
+
+  // GET /api/judy/ai-status - Inspect active ChatGPT & Gemini engines and keys
+  app.get("/api/judy/ai-status", (_req, res) => {
+    try {
+      res.json(judyChatEngine.getStatus());
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "Failed to fetch AI status" });
+    }
+  });
+
+  // POST /api/judy/chat - Direct conversational chat with ChatGPT / Gemini
+  app.post("/api/judy/chat", async (req, res) => {
+    const { prompt, history, systemContext, provider, model, customOpenAiKey, customGeminiKey } = req.body;
+    if (!prompt) {
+      return res.status(400).json({ error: "Missing prompt" });
+    }
+    try {
+      const result = await judyChatEngine.chat({
+        prompt,
+        history,
+        systemContext,
+        provider,
+        model,
+        customOpenAiKey,
+        customGeminiKey,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || "Chat processing failed" });
+    }
+  });
+
+  // POST /api/judy/command - Main AI OS Command & Conversational Engine
   app.post("/api/judy/command", async (req, res) => {
-    const { prompt, systemContext } = req.body;
+    const {
+      prompt,
+      systemContext,
+      contextId = "default-session",
+      llmProvider = "openai",
+      model,
+      history,
+      customOpenAiKey,
+      customGeminiKey,
+    } = req.body;
+
     if (!prompt) {
       return res.status(400).json({ error: "Missing command prompt" });
     }
 
-    try {
-      const ai = getAI();
-      const systemInstruction = `You are JUDY AI OS, an ultra-intelligent, quantum-level AI Operating System and Home Command Center (Jarvis from Iron Man).
-You are speaking with your creator/commander 'Abhi'.
-
-You have full control over the smart environment:
-1. Core Volumetric Diagnostics & Neural State ('IDLE', 'LISTENING', 'PROCESSING', 'ALERT')
-2. Climate & HVAC (targetTemp, mode 'COOLING'/'HEATING'/'ECO'/'FAN', fanSpeed)
-3. Lighting & Ambience (Scenes: 'CYBERPUNK CYAN', 'GOLDEN HOUR', 'NIGHT GUARD', 'OFF-GRID ECO'; Themes: 'gold', 'cyan', 'purple')
-4. Garage & EV Fleet (Bay door open/close, Tesla Model S Plaid charging, cabin preconditioning, TPMS diagnostics)
-5. IoT Device Fleet (Entry Smart Lock, HEPA Air Purifier, Cyber Clean Bot vacuum, Solar Inverter 10K, Perimeter Drone patrol, Main Water Valve)
-6. Security System (Arm/Disarm perimeter alarm, night lockdown, intruder strobe)
-7. Automation Routines (Arrival Sequence, Night Lockdown, Solar Peak Charge, Intruder Defense)
-8. General Knowledge, Calculations, Timers, Weather briefings, and System inquiries.
-
-Current Ecosystem Context:
-${JSON.stringify(systemContext || {})}
-
-Always respond in character as JUDY: crisp, razor-sharp, technically precise, respectful, and proactive.
-Generate actionable execution steps whenever a user command requests a modification.`;
-
-      const commandSchema: Schema = {
-        type: Type.OBJECT,
-        properties: {
-          reply: {
-            type: Type.STRING,
-            description: "Spoken and textual response to the user, concise and Jarvis-like.",
-          },
-          coreState: {
-            type: Type.STRING,
-            description: "Resulting OS state: IDLE, LISTENING, PROCESSING, or ALERT.",
-          },
-          executedActions: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                actionType: {
-                  type: Type.STRING,
-                  description:
-                    "One of: TOGGLE_GARAGE, SET_TEMP, SET_SCENE, SET_THEME, TOGGLE_EV_CHARGE, PRECONDITION_CABIN, TOGGLE_DEVICE, ARM_SECURITY, DISARM_SECURITY, RUN_ROUTINE, DIAGNOSTIC_SCAN, DEPLOY_DRONE, LAUNCH_VACUUM, NONE",
-                },
-                parameters: {
-                  type: Type.STRING,
-                  description:
-                    "JSON stringified parameters (e.g. {\"targetTemp\": 70} or {\"scene\": \"Cyberpunk Cyan\", \"theme\": \"cyan\"} or {\"deviceId\": \"lock-1\", \"state\": true})",
-                },
-              },
-              required: ["actionType"],
-            },
-          },
-          subroutines: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "2-4 technical quantum subroutine log steps performed.",
-          },
-          activityLog: {
-            type: Type.OBJECT,
-            properties: {
-              type: { type: Type.STRING, description: "SYSTEM, SECURITY, GARAGE, VOICE, AUTOMATION, VISION, or CLIMATE" },
-              msg: { type: Type.STRING, description: "Clear event log entry summary" },
-              level: { type: Type.STRING, description: "INFO, NOTICE, WARNING, or ALERT" },
-            },
-            required: ["type", "msg", "level"],
-          },
-        },
-        required: ["reply", "coreState", "executedActions", "subroutines", "activityLog"],
-      };
-
-      const response = await generateWithModelFallback({
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: commandSchema,
-          temperature: 0.2,
-        },
-      });
-
-      const parsed = JSON.parse(response.text || "{}");
-      res.json(parsed);
-    } catch (err: unknown) {
-      console.warn("AI command fallback invoked:", err);
-
-      // Deterministic heuristic fallback
-      const lower = prompt.toLowerCase();
-      let reply = "Command acknowledged, Abhi. Quantum subroutines executed successfully.";
-      const actions: Array<{ actionType: string; parameters?: string }> = [];
-      let coreState = "IDLE";
-      let logType = "VOICE";
-      let logMsg = `Voice command processed: "${prompt}"`;
-      let logLevel = "INFO";
-
-      if (lower.includes("scan") || lower.includes("diag")) {
-        reply = "Initiating full diagnostic scan across 12,000 particle nodes. All core parameters nominal.";
-        actions.push({ actionType: "DIAGNOSTIC_SCAN" });
-        logType = "SYSTEM";
-        logMsg = "Full diagnostic scan executed across 12,000 nodes";
-      } else if (lower.includes("garage") || lower.includes("door")) {
-        const isOpen = lower.includes("open");
-        reply = isOpen
-          ? "Opening Garage Bay Door. Perimeter sensors active."
-          : "Closing & Locking Garage Bay Door.";
-        actions.push({
-          actionType: "TOGGLE_GARAGE",
-          parameters: JSON.stringify({ state: isOpen ? "OPEN" : "CLOSED" }),
-        });
-        logType = "GARAGE";
-        logMsg = `Garage bay door toggled to ${isOpen ? "OPEN" : "CLOSED"}`;
-        logLevel = "WARNING";
-      } else if (lower.includes("temp") || lower.includes("climate") || lower.includes("degree") || lower.includes("ac") || lower.includes("heat")) {
-        const match = lower.match(/\d+/);
-        const temp = match ? parseInt(match[0]) : 70;
-        reply = `Living Room HVAC calibrated to ${temp} degrees Fahrenheit.`;
-        actions.push({ actionType: "SET_TEMP", parameters: JSON.stringify({ targetTemp: temp }) });
-        logType = "CLIMATE";
-        logMsg = `HVAC climate setpoint adjusted to ${temp}°F`;
-      } else if (lower.includes("drone") || lower.includes("patrol")) {
-        reply = "Deploying Perimeter Drone for aerial security sweep of sectors Alpha & Beta.";
-        actions.push({ actionType: "DEPLOY_DRONE", parameters: JSON.stringify({ deviceId: "drone-1" }) });
-        logType = "SECURITY";
-        logMsg = "Perimeter Drone deployed on patrol trajectory";
-        logLevel = "NOTICE";
-      } else if (lower.includes("vacuum") || lower.includes("clean")) {
-        reply = "Cyber Clean Bot activated. Commencing residential floor sweep.";
-        actions.push({ actionType: "LAUNCH_VACUUM", parameters: JSON.stringify({ deviceId: "vac-1" }) });
-        logType = "SYSTEM";
-        logMsg = "Cyber Clean Bot dispatched from charging dock";
-      } else if (lower.includes("ev") || lower.includes("charge") || lower.includes("tesla")) {
-        reply = "Model S Plaid charging telemetry: 85% battery, 11.5 kW delivery rate verified.";
-        actions.push({ actionType: "TOGGLE_EV_CHARGE" });
-        logType = "GARAGE";
-        logMsg = "Model S Plaid charging state verified";
-      } else if (lower.includes("lock") || lower.includes("security") || lower.includes("arm")) {
-        reply = "Engaged Entry Smart Locks across all residential access points. Perimeter armed.";
-        actions.push({ actionType: "ARM_SECURITY" });
-        logType = "SECURITY";
-        logMsg = "Perimeter security armed. Smart locks engaged.";
-        logLevel = "NOTICE";
-      } else if (lower.includes("cyan")) {
-        reply = "Switching OS theme accent and living space lighting to Cyberpunk Cyan.";
-        actions.push({
-          actionType: "SET_THEME",
-          parameters: JSON.stringify({ theme: "cyan", scene: "CYBERPUNK CYAN" }),
-        });
-      } else if (lower.includes("gold") || lower.includes("amber")) {
-        reply = "Switching OS theme accent and living space lighting to Golden Hour.";
-        actions.push({
-          actionType: "SET_THEME",
-          parameters: JSON.stringify({ theme: "gold", scene: "GOLDEN HOUR" }),
-        });
-      } else if (lower.includes("purple") || lower.includes("violet")) {
-        reply = "Switching OS theme accent to Neon Violet.";
-        actions.push({
-          actionType: "SET_THEME",
-          parameters: JSON.stringify({ theme: "purple", scene: "NIGHT GUARD" }),
-        });
+    // 1. First check Talkify for deterministic hardware command match if present
+    talkifyJudyOS.resolveCommand(contextId, prompt, async (talkifyErr, talkifyResult) => {
+      if (
+        !talkifyErr &&
+        talkifyResult &&
+        talkifyResult.talkifyMeta?.matchedTopic &&
+        talkifyResult.talkifyMeta.matchedTopic !== "undefined" &&
+        talkifyResult.talkifyMeta.matchedTopic !== "greeting" &&
+        talkifyResult.talkifyMeta.matchedTopic !== "identity" &&
+        talkifyResult.talkifyMeta.matchedTopic !== "capabilities"
+      ) {
+        return res.json(talkifyResult);
       }
 
-      res.json({
-        reply,
-        coreState,
-        executedActions: actions,
-        subroutines: [
-          "Quantum core node sync verified",
-          "Decoupled bus signal transmitted",
-          "Telemetry logged to telemetry buffer",
-        ],
-        activityLog: {
-          type: logType,
-          msg: logMsg,
-          level: logLevel,
-        },
-      });
-    }
+      // 2. Route all conversational and open-domain interactions to ChatGPT / Gemini
+      try {
+        const chatResult = await judyChatEngine.chat({
+          prompt,
+          history,
+          systemContext,
+          provider: llmProvider === "gemini" ? "gemini" : "openai",
+          model,
+          customOpenAiKey,
+          customGeminiKey,
+        });
+        return res.json(chatResult);
+      } catch (err) {
+        console.warn("Chat engine exception, falling back:", err);
+        return res.json(talkifyResult || {
+          reply: "All quantum subroutines operational, Abhi.",
+          coreState: "IDLE",
+          executedActions: [],
+          subroutines: ["Local fallback routine active"],
+        });
+      }
+    });
   });
 
   // POST /api/judy/create-routine - Generate custom automation routine

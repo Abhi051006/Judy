@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { CoreState, ChatMessage, ThemeType, VisionScanResult } from "../../types";
+import {
+  CoreState,
+  ChatMessage,
+  ThemeType,
+  VisionScanResult,
+  TalkifyStatus,
+  AiEngineStatus,
+  LlmProvider,
+} from "../../types";
 import { audioSynth } from "../../utils/audioSynth";
 import { JarvisHoloCore } from "../JarvisHoloCore";
 
@@ -18,6 +26,10 @@ interface JudyCoreViewProps {
   onToggleMicStream?: () => void;
   continuousVoiceMode?: boolean;
   onToggleContinuousVoice?: () => void;
+  talkifyStatus?: TalkifyStatus | null;
+  activeLlmProvider?: LlmProvider;
+  onChangeLlmProvider?: (provider: LlmProvider) => void;
+  aiStatus?: AiEngineStatus | null;
 }
 
 export const JudyCoreView: React.FC<JudyCoreViewProps> = ({
@@ -33,6 +45,10 @@ export const JudyCoreView: React.FC<JudyCoreViewProps> = ({
   onToggleMicStream,
   continuousVoiceMode = false,
   onToggleContinuousVoice,
+  talkifyStatus,
+  activeLlmProvider = "openai",
+  onChangeLlmProvider,
+  aiStatus,
 }) => {
   const spectrumCanvasRef = useRef<HTMLCanvasElement>(null);
   const [inputText, setInputText] = useState("");
@@ -175,14 +191,17 @@ export const JudyCoreView: React.FC<JudyCoreViewProps> = ({
     setInputText("");
   };
 
-  // Quick Action Chips
+  // Quick Action Chips (Powered by Talkify Skills)
   const quickActions = [
-    { label: "Full Diagnostic Scan", query: "Run full quantum diagnostic scan across all nodes" },
-    { label: "Night Lockdown", query: "Execute night lockdown routine and arm perimeter" },
-    { label: "Model S Status", query: "Report Tesla Model S Plaid battery, charging and tire pressure" },
-    { label: "Cyberpunk Ambience", query: "Activate Cyberpunk Cyan lighting scene and calibrate climate to 70°F" },
-    { label: "Deploy Drone Patrol", query: "Deploy perimeter drone to sweep sectors Alpha and Beta" },
-    { label: "Weather & Solar Report", query: "Provide real-time local weather briefing and solar power generation telemetry" },
+    { label: "⚡ Talkify: Full Diagnostics", query: "Run full quantum diagnostic scan across 12,000 nodes" },
+    { label: "⚡ Talkify: Garage Open", query: "Open the garage bay door" },
+    { label: "⚡ Talkify: Climate 70°F", query: "Set temperature to 70 degrees" },
+    { label: "⚡ Talkify: Cyberpunk Cyan", query: "Switch to cyberpunk cyan theme" },
+    { label: "⚡ Talkify: Deploy Drone", query: "Deploy perimeter drone on patrol" },
+    { label: "⚡ Talkify: Clean Bot Sweep", query: "Launch cyber clean bot vacuum" },
+    { label: "⚡ Talkify: Tesla EV Charge", query: "Toggle Model S Plaid EV charging" },
+    { label: "⚡ Talkify: Night Lockdown", query: "Execute night lockdown routine and arm perimeter" },
+    { label: "⚡ Talkify: Weather Telemetry", query: "What is the weather and solar forecast" },
   ];
 
   // Open Vision Modal & Start Webcam
@@ -255,9 +274,16 @@ export const JudyCoreView: React.FC<JudyCoreViewProps> = ({
                 STARK J.A.R.V.I.S. HOLOTANK
               </span>
             </div>
-            <span className="font-mono text-[10px] text-[#849396]">
-              14,000 SYNAPSE NODES // HARMONIC AUDIO DISCS // MARK VII HUD
-            </span>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="font-mono text-[10px] text-[#849396]">
+                14,000 SYNAPSE NODES // HARMONIC AUDIO DISCS
+              </span>
+              {talkifyStatus && (
+                <span className="px-1.5 py-0.2 rounded bg-[var(--theme-primary)]/10 text-[var(--theme-primary)] text-[9px] font-mono border border-[var(--theme-primary)]/30">
+                  TALKIFY NLP: {talkifyStatus.registeredSkills?.length || 24} SKILLS ACTIVE
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -363,25 +389,74 @@ export const JudyCoreView: React.FC<JudyCoreViewProps> = ({
 
       {/* RIGHT / BOTTOM: Conversational HUD Terminal & Command Input */}
       <div className="flex-1 lg:w-2/5 glass-panel rounded-2xl p-4 flex flex-col justify-between border border-white/10 shadow-2xl min-h-[420px]">
-        {/* Terminal Header */}
-        <div className="flex justify-between items-center pb-2 border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-[var(--theme-primary)] text-sm">
-              terminal
-            </span>
-            <span className="font-headline font-bold text-sm text-[#e2e2e8]">
-              JUDY QUANTUM STREAM
-            </span>
+        {/* Terminal Header & Provider Selector */}
+        <div className="flex flex-col gap-2 pb-2 border-b border-white/10">
+          <div className="flex justify-between items-center">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[var(--theme-primary)] text-sm">
+                terminal
+              </span>
+              <span className="font-headline font-bold text-sm text-[#e2e2e8]">
+                JUDY QUANTUM STREAM
+              </span>
+            </div>
+            <button
+              onClick={() => {
+                audioSynth.playClick();
+                onClearChat();
+              }}
+              className="text-[10px] font-mono text-[#849396] hover:text-white transition-colors cursor-pointer"
+            >
+              CLEAR BUFFER
+            </button>
           </div>
-          <button
-            onClick={() => {
-              audioSynth.playClick();
-              onClearChat();
-            }}
-            className="text-[10px] font-mono text-[#849396] hover:text-white transition-colors cursor-pointer"
-          >
-            CLEAR BUFFER
-          </button>
+
+          {/* Provider Selector Tabs */}
+          <div className="flex items-center gap-1.5 p-1 rounded-lg bg-black/40 border border-white/5 overflow-x-auto text-[10px] font-mono">
+            <span className="text-[#849396] text-[9px] px-1 font-bold">AI ENGINE:</span>
+            <button
+              onClick={() => {
+                audioSynth.playClick();
+                onChangeLlmProvider?.("openai");
+              }}
+              className={`px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeLlmProvider === "openai"
+                  ? "bg-emerald-500 text-black font-bold shadow-md"
+                  : "text-[#849396] hover:text-white"
+              }`}
+            >
+              <span className="material-symbols-outlined text-xs">smart_toy</span>
+              CHATGPT (GPT-4o)
+            </button>
+            <button
+              onClick={() => {
+                audioSynth.playClick();
+                onChangeLlmProvider?.("gemini");
+              }}
+              className={`px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeLlmProvider === "gemini"
+                  ? "bg-purple-500 text-white font-bold shadow-md"
+                  : "text-[#849396] hover:text-white"
+              }`}
+            >
+              <span className="material-symbols-outlined text-xs">auto_awesome</span>
+              GEMINI FLASH
+            </button>
+            <button
+              onClick={() => {
+                audioSynth.playClick();
+                onChangeLlmProvider?.("talkify");
+              }}
+              className={`px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeLlmProvider === "talkify"
+                  ? "bg-cyan-500 text-black font-bold shadow-md"
+                  : "text-[#849396] hover:text-white"
+              }`}
+            >
+              <span className="material-symbols-outlined text-xs">psychology</span>
+              TALKIFY HARDWARE
+            </button>
+          </div>
         </div>
 
         {/* Chat Stream History */}
@@ -404,6 +479,39 @@ export const JudyCoreView: React.FC<JudyCoreViewProps> = ({
                 </span>
                 <span>{msg.timestamp}</span>
               </div>
+
+              {/* Model & Skill Badges */}
+              {msg.sender === "judy" && (
+                <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                  {msg.providerUsed === "openai" || msg.modelUsed?.includes("gpt") ? (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[9px] font-mono font-bold text-emerald-400 flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[10px]">smart_toy</span>
+                      OPENAI CHATGPT ({msg.modelUsed || "GPT-4o-mini"})
+                    </span>
+                  ) : msg.providerUsed === "gemini" || msg.modelUsed?.includes("gemini") ? (
+                    <span className="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-500/40 text-[9px] font-mono font-bold text-purple-300 flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[10px]">auto_awesome</span>
+                      GOOGLE GEMINI ({msg.modelUsed || "2.5-Flash"})
+                    </span>
+                  ) : msg.talkifyMeta?.matchedTopic && msg.talkifyMeta.matchedTopic !== "undefined" ? (
+                    <span className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-[9px] font-mono font-bold text-cyan-300 flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[10px]">psychology</span>
+                      TALKIFY: {msg.talkifyMeta.matchedTopic.toUpperCase()}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded bg-[var(--theme-primary)]/15 border border-[var(--theme-primary)]/40 text-[9px] font-mono font-bold text-[var(--theme-primary)] flex items-center gap-1">
+                      <span className="material-symbols-outlined text-[10px]">bolt</span>
+                      LOCAL QUANTUM CORE
+                    </span>
+                  )}
+
+                  {msg.talkifyMeta?.skillName && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/5 text-[9px] text-[#849396] font-mono border border-white/5">
+                      {msg.talkifyMeta.skillName}
+                    </span>
+                  )}
+                </div>
+              )}
 
               <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
 

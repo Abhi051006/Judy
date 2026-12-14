@@ -14,6 +14,9 @@ import {
   WeatherTelemetry,
   SystemPermissions,
   VisionScanResult,
+  TalkifyStatus,
+  AiEngineStatus,
+  LlmProvider,
 } from "./types";
 import { TopAppBar } from "./components/TopAppBar";
 import { SidebarNav } from "./components/SidebarNav";
@@ -34,6 +37,17 @@ export function App() {
   const [coreState, setCoreState] = useState<CoreState>("IDLE");
   const [scanlinesEnabled, setScanlinesEnabled] = useState<boolean>(true);
   const [securityArmed, setSecurityArmed] = useState<boolean>(true);
+
+  // AI & Chatbot Engine State (ChatGPT & Gemini)
+  const [activeLlmProvider, setActiveLlmProvider] = useState<LlmProvider>("openai");
+  const [talkifyStatus, setTalkifyStatus] = useState<TalkifyStatus | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiEngineStatus | null>(null);
+  const [openAiKey, setOpenAiKey] = useState<string>(() => {
+    return (typeof window !== "undefined" && localStorage.getItem("judy_openai_key")) || "";
+  });
+  const [geminiKey, setGeminiKey] = useState<string>(() => {
+    return (typeof window !== "undefined" && localStorage.getItem("judy_gemini_key")) || "";
+  });
 
   // Clock & Telemetry
   const [clockTime, setClockTime] = useState<string>("12:00:00");
@@ -469,9 +483,70 @@ export function App() {
     [handleRequestMicrophone, handleSyncLocationWeather, addLog]
   );
 
-  // Initial Boot Sequence: Check permissions, sync weather, start clock
+  // Fetch Talkify Status Helper
+  const fetchTalkifyStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/talkify/status");
+      if (res.ok) {
+        const data: TalkifyStatus = await res.json();
+        setTalkifyStatus(data);
+      }
+    } catch (err) {
+      console.warn("Could not fetch Talkify status:", err);
+    }
+  }, []);
+
+  // Fetch AI Engines Status (ChatGPT / Gemini)
+  const fetchAiStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/judy/ai-status");
+      if (res.ok) {
+        const data: AiEngineStatus = await res.json();
+        setAiStatus(data);
+      }
+    } catch (err) {
+      console.warn("Could not fetch AI status:", err);
+    }
+  }, []);
+
+  // Train Custom Talkify Topic/Phrase
+  const handleTrainTalkify = useCallback(
+    async (topic: string, text: string) => {
+      const res = await fetch("/api/talkify/train", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, text }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Training request failed");
+      }
+      addLog("SYSTEM", `Trained Talkify topic: [${topic}] with input: "${text}"`, "INFO");
+      fetchTalkifyStatus();
+    },
+    [addLog, fetchTalkifyStatus]
+  );
+
+  // Reset Talkify Context Memory
+  const handleResetTalkifyContext = useCallback(async () => {
+    try {
+      await fetch("/api/talkify/reset-context", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contextId: "default-session" }),
+      });
+      addLog("SYSTEM", "Talkify session context memory reset", "NOTICE");
+      fetchTalkifyStatus();
+    } catch (err) {
+      console.warn("Could not reset Talkify context:", err);
+    }
+  }, [addLog, fetchTalkifyStatus]);
+
+  // Initial Boot Sequence: Check permissions, sync weather, start clock, load AI engines
   useEffect(() => {
     handleSyncLocationWeather();
+    fetchTalkifyStatus();
+    fetchAiStatus();
 
     // Auto-prompt mic in background if possible
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
@@ -484,7 +559,7 @@ export function App() {
         })
         .catch(() => {});
     }
-  }, [handleSyncLocationWeather]);
+  }, [handleSyncLocationWeather, fetchTalkifyStatus, fetchAiStatus]);
 
   // Update Theme in DOM
   useEffect(() => {
@@ -558,7 +633,7 @@ export function App() {
     }
   };
 
-  // Main Command Engine (Voice or Typed)
+  // Main Command Engine (Voice or Typed) Powered by ChatGPT & Gemini
   const handleSendMessage = async (userPrompt: string) => {
     audioSynth.playClick();
     const time = new Date().toLocaleTimeString();
@@ -584,10 +659,24 @@ export function App() {
         weather,
       };
 
+      // Extract conversation history for multi-turn personalized chat
+      const history = chatStream.slice(-6).map((m) => ({
+        role: m.sender === "user" ? ("user" as const) : ("assistant" as const),
+        content: m.text,
+      }));
+
       const res = await fetch("/api/judy/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: userPrompt, systemContext }),
+        body: JSON.stringify({
+          prompt: userPrompt,
+          systemContext,
+          contextId: "default-session",
+          llmProvider: activeLlmProvider,
+          history,
+          customOpenAiKey: openAiKey,
+          customGeminiKey: geminiKey,
+        }),
       });
 
       if (!res.ok) throw new Error("Failed to contact JUDY AI core backend");
@@ -653,13 +742,17 @@ export function App() {
         }
       }
 
-      // Add AI reply to chat
+      // Add AI reply to chat with metadata
       const aiMsg: ChatMessage = {
         id: "judy-" + Date.now(),
         sender: "judy",
         text: data.reply || "Command executed, Abhi.",
         timestamp: new Date().toLocaleTimeString(),
         subroutines: data.subroutines,
+        talkifyMeta: data.talkifyMeta,
+        modelUsed: data.modelUsed,
+        providerUsed: data.providerUsed,
+        llmProvider: activeLlmProvider,
       };
       setChatStream((prev) => [...prev, aiMsg]);
 
@@ -683,6 +776,12 @@ export function App() {
         text: reply,
         timestamp: new Date().toLocaleTimeString(),
         subroutines: ["Local mesh instruction executed", "Telemetry verified nominal"],
+        talkifyMeta: {
+          matchedTopic: "local_offline_fallback",
+          skillName: "offline_fallback_skill",
+        },
+        providerUsed: "offline_fallback",
+        llmProvider: activeLlmProvider,
       };
       setChatStream((prev) => [...prev, aiMsg]);
       setCoreState("IDLE");
@@ -885,6 +984,10 @@ export function App() {
               onToggleMicStream={handleToggleMicStream}
               continuousVoiceMode={continuousVoiceMode}
               onToggleContinuousVoice={() => setContinuousVoiceMode((prev) => !prev)}
+              talkifyStatus={talkifyStatus}
+              activeLlmProvider={activeLlmProvider}
+              onChangeLlmProvider={setActiveLlmProvider}
+              aiStatus={aiStatus}
             />
           )}
 
@@ -956,6 +1059,30 @@ export function App() {
               onToggleAmbientHum={handleToggleAmbientHum}
               permissions={permissions}
               onRequestPermission={handleRequestPermission}
+              talkifyStatus={talkifyStatus}
+              onTrainTalkify={handleTrainTalkify}
+              onResetTalkifyContext={handleResetTalkifyContext}
+              activeLlmProvider={activeLlmProvider}
+              onChangeLlmProvider={setActiveLlmProvider}
+              aiStatus={aiStatus}
+              openAiKey={openAiKey}
+              onSaveOpenAiKey={(key: string) => {
+                setOpenAiKey(key);
+                if (typeof window !== "undefined") {
+                  localStorage.setItem("judy_openai_key", key);
+                }
+                addLog("SYSTEM", "OpenAI API Key saved to browser vault", "NOTICE");
+                fetchAiStatus();
+              }}
+              geminiKey={geminiKey}
+              onSaveGeminiKey={(key: string) => {
+                setGeminiKey(key);
+                if (typeof window !== "undefined") {
+                  localStorage.setItem("judy_gemini_key", key);
+                }
+                addLog("SYSTEM", "Google Gemini API Key saved to browser vault", "NOTICE");
+                fetchAiStatus();
+              }}
             />
           )}
         </main>

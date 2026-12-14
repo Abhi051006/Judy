@@ -4,6 +4,40 @@ export type ViewType = 'JUDY' | 'HOME' | 'DEVICES' | 'GARAGE' | 'AUTOMATIONS' | 
 
 export type ThemeType = 'gold' | 'cyan' | 'purple';
 
+export type LlmProvider = 'openai' | 'gemini' | 'talkify';
+
+export interface AiEngineStatus {
+  hasOpenAiKey: boolean;
+  hasGeminiKey: boolean;
+  defaultProvider: "openai" | "gemini" | "offline_fallback";
+  availableModels: {
+    openai: string[];
+    gemini: string[];
+  };
+}
+
+export interface TalkifyMeta {
+  matchedTopic?: string;
+  skillName?: string;
+  contextId?: string | number;
+  isLockedContext?: boolean;
+  confidence?: number;
+}
+
+export interface TalkifyStatus {
+  engine: string;
+  version: string;
+  isReady: boolean;
+  totalTrainingDocs: number;
+  registeredSkills: Array<{
+    name: string;
+    topic: string | string[] | undefined;
+    description: string;
+  }>;
+  trainedTopics: string[];
+  activeContextCount: number;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'judy';
@@ -12,6 +46,10 @@ export interface ChatMessage {
   actionExecuted?: string;
   subroutines?: string[];
   visionData?: VisionScanResult;
+  talkifyMeta?: TalkifyMeta;
+  modelUsed?: string;
+  providerUsed?: "openai" | "gemini" | "offline_fallback";
+  llmProvider?: LlmProvider;
 }
 
 export interface ActivityLog {
